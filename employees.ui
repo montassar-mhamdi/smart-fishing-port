@@ -2680,6 +2680,57 @@
                   </property>
                  </widget>
                 </item>
+
+<item>
+ <widget class="QLabel" name="label_poids_ajout">
+  <property name="text">
+   <string>Poids (g)</string>
+  </property>
+ </widget>
+</item>
+
+<item>
+ <widget class="QLineEdit" name="lineEdit_poids_ajout">
+  <property name="placeholderText">
+   <string>Cliquez pour mesurer</string>
+  </property>
+  <property name="readOnly">
+   <bool>true</bool>
+  </property>
+ </widget>
+</item>
+
+<item>
+ <widget class="QLabel" name="label_temperature_moteur">
+  <property name="text">
+   <string>Température moteur (°C)</string>
+  </property>
+ </widget>
+</item>
+
+<item>
+ <widget class="QDoubleSpinBox" name="doubleSpinBox_temperature_moteur">
+  <property name="maximum">
+   <double>200.000000000000000</double>
+  </property>
+</widget>
+</item>
+
+<item>
+ <widget class="QLabel" name="label_pression_huile">
+  <property name="text">
+   <string>Pression huile</string>
+  </property>
+ </widget>
+</item>
+
+<item>
+ <widget class="QDoubleSpinBox" name="doubleSpinBox_pression_huile">
+  <property name="maximum">
+   <double>200.000000000000000</double>
+  </property>
+ </widget>
+</item>
                 <item>
                  <widget class="QLabel" name="label_date_ajout">
                   <property name="text">

@@ -13,7 +13,7 @@
 #include <QJsonDocument>
 #include <QSerialPort>
 #include <QSerialPortInfo>
-#include <opencv2/opencv.hpp>
+//#include <opencv2/opencv.hpp>
 
 class FaceAuthDialog : public QDialog
 {
@@ -52,8 +52,11 @@ private:
 
     // Camera + timer
     QTimer           *m_timer;
+#ifdef USE_OPENCV
     cv::VideoCapture  m_cap;
     cv::Mat           m_lastFrame;
+#endif
+
 
     // Process
     QProcess *m_process;
@@ -71,7 +74,10 @@ private:
     void showGranted(int id);
     void showDenied();
     void updateStatusInDB(int id);
+
+#ifdef USE_OPENCV
     void showFrame(const cv::Mat &frame);
+#endif
     void resetUI();
     void sendNameToLcd(int fishermanId);
 };

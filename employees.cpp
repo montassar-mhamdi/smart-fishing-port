@@ -797,7 +797,7 @@ void employees::loadEmployeesFromDB()
 
     QSqlQuery q;
     q.prepare("SELECT ID_Emp, Nom_Comp, Date_Naissance, Cin, Poste, Statut, "
-              "Num_tp, Adresse, Salaire FROM Employees ORDER BY ID_Emp");
+              "Num_tp, Adresse, Salaire FROM EMPLOYEES ORDER BY ID_Emp");
 
     if (!q.exec()) {
         QMessageBox::critical(this, "Erreur BDD",

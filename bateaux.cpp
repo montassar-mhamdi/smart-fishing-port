@@ -39,17 +39,19 @@
 #include <QtCharts/QPieSlice>
 #include <QtCharts/QLineSeries>
 #include <QtCharts/QCategoryAxis>
+#include <QMovie>
+#include <QSize>
 #include <QProgressBar>
 #include <QFrame>
 #include <QPixmap>
 #include <QPropertyAnimation>
 #include <QAbstractAnimation>
+#include <QEasingCurve>
 #include <QPoint>
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
-
 // ═══════════════════════════════════════════════════════════════════════
 //  CONSTRUCTOR
 //  page  = ui->page_bateaux (owned by employees' UI)
@@ -57,6 +59,7 @@
 bateaux::bateaux(QWidget *page, QObject *parent)
     : QObject(parent)
     , m_page(page)
+
 {
     // ── Find all child widgets by their merged-UI object names ─────────
     m_groupBoxAjout        = findW<QGroupBox>    ("groupBox_ajout_b");
@@ -64,10 +67,11 @@ bateaux::bateaux(QWidget *page, QObject *parent)
     m_comboType            = findW<QComboBox>    ("comboBox_type_ajout");
     m_lineEditCapacite     = findW<QLineEdit>    ("lineEdit_capacite_ajout");
     m_dateEditAcquisition  = findW<QDateTimeEdit>("dateEdit_acquisition_ajout");
-    m_lineEditPoids        = findW<QLineEdit>    ("lineEdit_poids_ajout");
-    m_spinTemperature      = findW<QDoubleSpinBox>("doubleSpinBox_temperature_moteur");
-    m_spinPression         = findW<QDoubleSpinBox>("doubleSpinBox_pression_huile");
+    m_lineEditPoids = m_page->findChild<QLineEdit*>("lineEdit_poids_ajout", Qt::FindChildrenRecursively);
+    m_spinTemperature = m_page->findChild<QDoubleSpinBox*>("doubleSpinBox_temperature_moteur", Qt::FindChildrenRecursively);
+    m_spinPression = m_page->findChild<QDoubleSpinBox*>("doubleSpinBox_pression_huile", Qt::FindChildrenRecursively);
 
+    m_dateEditAcquisition = findW<QDateTimeEdit>("dateEdit_acquisition_ajout");
     m_comboStatut          = findW<QComboBox>    ("comboBox_statut_ajout_b");
     m_btnAjouter           = findW<QPushButton>  ("pushButton_ajouter_b");
     m_btnSupprimer         = findW<QPushButton>  ("pushButton_supprimer_b");
@@ -102,6 +106,7 @@ bateaux::bateaux(QWidget *page, QObject *parent)
     m_btnPredictionRetour  = findW<QPushButton>  ("btnPredictionRetour");
 
     m_statusBar = m_page->window()->findChild<QStatusBar*>("statusbar");
+
     if (m_statusBar) {
         m_statusBar->hide(); // caché au début
     }
@@ -130,31 +135,29 @@ bateaux::bateaux(QWidget *page, QObject *parent)
                                      .arg(mois[now.date().month()-1])
                                      .arg(now.date().year()));
     }
-
-    // Arduino
+    // 🆕 Connexion Arduino
     m_arduino = new Arduino(this);
+    m_arduino->connectArduino();
 
-    // Le champ poids devient cliquable
+    // 🆕 Le champ poids devient cliquable
     if (m_lineEditPoids) {
         m_lineEditPoids->installEventFilter(this);
         m_lineEditPoids->setCursor(Qt::PointingHandCursor);
         m_lineEditPoids->setReadOnly(true);
     }
-
     setupConnections();
     loadToTable();
     switchToAddMode();
 }
-
 bool bateaux::eventFilter(QObject *obj, QEvent *event)
 {
     if (obj == m_lineEditPoids && event->type() == QEvent::MouseButtonPress) {
         onMesurerPoidsClicked();
         return true;
     }
+
     return QObject::eventFilter(obj, event);
 }
-
 void bateaux::afficherStatusChecklist()
 {
     if (!m_statusBar)
@@ -246,17 +249,17 @@ void bateaux::onAjouterClicked()
 {
     if (!m_lineEditNom || m_lineEditNom->text().trimmed().isEmpty()) {
         QMessageBox::warning(m_page, "Champ requis", "Le nom du bateau est obligatoire.");
-        if (m_lineEditNom) m_lineEditNom->setFocus();
         return;
     }
 
-    double capacite  = m_lineEditCapacite  ? m_lineEditCapacite->text().trimmed().toDouble()  : 0.0;
-    double poids     = m_lineEditPoids     ? m_lineEditPoids->text().trimmed().toDouble()      : 0.0;
-    double temp      = m_spinTemperature   ? m_spinTemperature->value()                        : 0.0;
-    double pression  = m_spinPression      ? m_spinPression->value()                           : 0.0;
+    double capacite = m_lineEditCapacite ? m_lineEditCapacite->text().trimmed().toDouble() : 0.0;
+    double poids = m_lineEditPoids ? m_lineEditPoids->text().trimmed().toDouble() : 0.0;
+    double temp = m_spinTemperature ? m_spinTemperature->value() : 0.0;
+    double pression = m_spinPression ? m_spinPression->value() : 0.0;
 
+    // 🔵 CAS AJOUT
     if (currentBateauId == -1) {
-        // ── INSERT ──────────────────────────────────────────────────────
+
         QSqlQuery query;
         query.prepare(
             "INSERT INTO bateaux ("
@@ -265,33 +268,41 @@ void bateaux::onAjouterClicked()
             ") VALUES ("
             "bateaux_seq.NEXTVAL, :nom, :type, :capacite, :poids, "
             "TO_DATE(:date, 'YYYY-MM-DD'), :statut, :temp, :pression, 0)"
-        );
-        query.bindValue(":nom",      m_lineEditNom->text().trimmed());
-        query.bindValue(":type",     m_comboType    ? m_comboType->currentText()   : "");
+            );
+
+        query.bindValue(":nom", m_lineEditNom->text().trimmed());
+        query.bindValue(":type", m_comboType ? m_comboType->currentText() : "");
         query.bindValue(":capacite", capacite);
-        query.bindValue(":poids",    poids);
-        query.bindValue(":date",     m_dateEditAcquisition
-                                     ? m_dateEditAcquisition->date().toString("yyyy-MM-dd")
-                                     : QDate::currentDate().toString("yyyy-MM-dd"));
-        query.bindValue(":statut",   m_comboStatut  ? m_comboStatut->currentText() : "");
-        query.bindValue(":temp",     temp);
+        query.bindValue(":poids", poids);
+        query.bindValue(":date", m_dateEditAcquisition ?
+                                     m_dateEditAcquisition->date().toString("yyyy-MM-dd") :
+                                     QDate::currentDate().toString("yyyy-MM-dd"));
+        query.bindValue(":statut", m_comboStatut ? m_comboStatut->currentText() : "");
+        query.bindValue(":temp", temp);
         query.bindValue(":pression", pression);
 
         if (!query.exec()) {
-            QMessageBox::critical(m_page, "Erreur", "Erreur lors de l'ajout:\n" + query.lastError().text());
+            QMessageBox::critical(m_page, "Erreur",
+                                  "Erreur lors de l'ajout:\n" + query.lastError().text());
             return;
         }
 
-        // reset Arduino after save
+        // 🆕 initialiser checklist (si tu l’utilises encore côté DB)
+
+
+        // 🆕 reset Arduino
         if (m_arduino && m_arduino->isConnected())
             m_arduino->sendCommand("S\n");
 
         loadToTable();
         switchToAddMode();
-        QMessageBox::information(m_page, "Succès", "✅ Bateau enregistré avec succès!");
 
-    } else {
-        // ── UPDATE ──────────────────────────────────────────────────────
+        QMessageBox::information(m_page, "Succès", "✅ Bateau ajouté avec succès !");
+    }
+
+    // 🟡 CAS MODIFICATION
+    else {
+
         QSqlQuery query;
         query.prepare(
             "UPDATE bateaux SET "
@@ -299,34 +310,36 @@ void bateaux::onAjouterClicked()
             "dateAcquisition=TO_DATE(:date,'YYYY-MM-DD'), statut=:statut, "
             "temperature_moteur=:temp, pression_huile=:pression "
             "WHERE id=:id"
-        );
-        query.bindValue(":nom",      m_lineEditNom->text().trimmed());
-        query.bindValue(":type",     m_comboType    ? m_comboType->currentText()   : "");
+            );
+
+        query.bindValue(":nom", m_lineEditNom->text().trimmed());
+        query.bindValue(":type", m_comboType ? m_comboType->currentText() : "");
         query.bindValue(":capacite", capacite);
-        query.bindValue(":poids",    poids);
-        query.bindValue(":date",     m_dateEditAcquisition
-                                     ? m_dateEditAcquisition->date().toString("yyyy-MM-dd")
-                                     : QDate::currentDate().toString("yyyy-MM-dd"));
-        query.bindValue(":statut",   m_comboStatut  ? m_comboStatut->currentText() : "");
-        query.bindValue(":temp",     temp);
+        query.bindValue(":poids", poids);
+        query.bindValue(":date", m_dateEditAcquisition ?
+                                     m_dateEditAcquisition->date().toString("yyyy-MM-dd") :
+                                     QDate::currentDate().toString("yyyy-MM-dd"));
+        query.bindValue(":statut", m_comboStatut ? m_comboStatut->currentText() : "");
+        query.bindValue(":temp", temp);
         query.bindValue(":pression", pression);
-        query.bindValue(":id",       currentBateauId);
+        query.bindValue(":id", currentBateauId);
 
         if (!query.exec()) {
-            QMessageBox::critical(m_page, "Erreur", "Erreur lors de la modification:\n" + query.lastError().text());
+            QMessageBox::critical(m_page, "Erreur",
+                                  "Erreur lors de la modification:\n" + query.lastError().text());
             return;
         }
 
-        // reset Arduino after save
+        // 🆕 reset Arduino
         if (m_arduino && m_arduino->isConnected())
             m_arduino->sendCommand("S\n");
 
         loadToTable();
         switchToAddMode();
-        QMessageBox::information(m_page, "Succès", "✅ Modifications sauvegardées!");
+
+        QMessageBox::information(m_page, "Succès", "✅ Modifications enregistrées !");
     }
 }
-
 void bateaux::onSupprimerClicked()
 {
     if (currentBateauId == -1) return;
@@ -389,43 +402,56 @@ void bateaux::populateFormFromRow(int row)
         return it ? it->text() : "";
     };
 
-    if (m_lineEditNom)      m_lineEditNom->setText(cell(1));
+    if (m_lineEditNom) m_lineEditNom->setText(cell(1));
+
     if (m_comboType) {
         int idx = m_comboType->findText(cell(2));
         m_comboType->setCurrentIndex(idx >= 0 ? idx : 0);
     }
+
     if (m_lineEditCapacite) m_lineEditCapacite->setText(cell(3));
-    if (m_lineEditPoids)    m_lineEditPoids->setText(cell(4));
+    if (m_lineEditPoids) m_lineEditPoids->setText(cell(4));
+
     if (m_dateEditAcquisition) {
         QDate d = QDate::fromString(cell(5), "dd/MM/yyyy");
         m_dateEditAcquisition->setDate(d.isValid() ? d : QDate::currentDate());
     }
+
     if (m_comboStatut) {
         int idx = m_comboStatut->findText(cell(6));
         m_comboStatut->setCurrentIndex(idx >= 0 ? idx : 0);
     }
 
     Bateau b = trouverBateauParId(currentBateauId);
-    if (m_spinTemperature) m_spinTemperature->setValue(b.temperatureMoteur);
-    if (m_spinPression)    m_spinPression->setValue(b.pressionHuile);
-}
 
+    if (m_spinTemperature)
+        m_spinTemperature->setValue(b.temperatureMoteur);
+
+    if (m_spinPression)
+        m_spinPression->setValue(b.pressionHuile);
+}
 // ═══════════════════════════════════════════════════════════════════════
 //  TABLE LOADING FROM DATABASE
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::loadToTable()
 {
-    if (!m_tableWidget) return;
+    if (!m_tableWidget)
+        return;
 
     m_tableWidget->setRowCount(0);
     bateauxList.clear();
 
     m_tableWidget->setColumnCount(8);
     m_tableWidget->setHorizontalHeaderLabels(
-        QStringList() << "ID" << "Nom" << "Type"
-                      << "Capacité (kg)" << "Poids (g)"
-                      << "Date Acquisition" << "Statut" << "Actions"
-    );
+        QStringList() << "ID"
+                      << "Nom"
+                      << "Type"
+                      << "Capacité (kg)"
+                      << "Poids (g)"
+                      << "Date Acquisition"
+                      << "Statut"
+                      << "Actions"
+        );
 
     QSqlQuery query;
     query.prepare(
@@ -440,32 +466,37 @@ void bateaux::loadToTable()
         "NVL(checklist_etat, '{}') "
         "FROM bateaux "
         "ORDER BY id"
-    );
+        );
 
     if (!query.exec()) {
-        QMessageBox::critical(m_page, "Erreur",
-                              "Erreur lors du chargement des bateaux :\n" + query.lastError().text());
+        QMessageBox::critical(
+            m_page,
+            "Erreur",
+            "Erreur lors du chargement des bateaux :\n" + query.lastError().text()
+            );
         return;
     }
 
     while (query.next()) {
         Bateau b;
-        b.id                      = query.value(0).toInt();
-        b.nom                     = query.value(1).toString();
-        b.type                    = query.value(2).toString();
-        b.capacite                = query.value(3).toDouble();
-        b.poids                   = query.value(4).toDouble();
-        b.dateAcquisition         = query.value(5).toDate();
-        b.statut                  = query.value(6).toString();
-        b.temperatureMoteur       = query.value(7).toDouble();
-        b.pressionHuile           = query.value(8).toDouble();
-        b.nbMaintenances          = query.value(9).toInt();
+        b.id = query.value(0).toInt();
+        b.nom = query.value(1).toString();
+        b.type = query.value(2).toString();
+        b.capacite = query.value(3).toDouble();
+        b.poids = query.value(4).toDouble();
+        b.dateAcquisition = query.value(5).toDate();
+        b.statut = query.value(6).toString();
+        b.temperatureMoteur = query.value(7).toDouble();
+        b.pressionHuile = query.value(8).toDouble();
+        b.nbMaintenances = query.value(9).toInt();
         b.dateDerniereMaintenance = query.value(10).toDate();
-        b.checklistEtat           = query.value(11).toString();
+        b.checklistEtat = query.value(11).toString();
+
         bateauxList.append(b);
 
         int row = m_tableWidget->rowCount();
         m_tableWidget->insertRow(row);
+
         m_tableWidget->setItem(row, 0, new QTableWidgetItem(QString::number(b.id)));
         m_tableWidget->setItem(row, 1, new QTableWidgetItem(b.nom));
         m_tableWidget->setItem(row, 2, new QTableWidgetItem(b.type));
@@ -474,56 +505,93 @@ void bateaux::loadToTable()
         m_tableWidget->setItem(row, 5, new QTableWidgetItem(b.dateAcquisition.toString("dd/MM/yyyy")));
         m_tableWidget->setItem(row, 6, new QTableWidgetItem(b.statut));
 
-        // ── Action buttons cell ────────────────────────────────────────
-        QWidget     *cell   = new QWidget();
+        QWidget *cell = new QWidget();
         QHBoxLayout *layout = new QHBoxLayout(cell);
         layout->setContentsMargins(4, 2, 4, 2);
         layout->setSpacing(6);
 
         QPushButton *btnChecklist = new QPushButton("📋");
         btnChecklist->setFixedSize(28, 28);
-        btnChecklist->setStyleSheet("background:#2E8BC0;color:white;border-radius:6px;");
+        btnChecklist->setStyleSheet(
+            "background:#2E8BC0;"
+            "color:white;"
+            "border-radius:6px;"
+            );
+
         connect(btnChecklist, &QPushButton::clicked, [this, b]() {
             ouvrirChecklistPourBateau(b.id, b.nom);
         });
 
         QPushButton *btnPrediction = new QPushButton("🔮");
         btnPrediction->setFixedSize(28, 28);
-        btnPrediction->setStyleSheet("background:#9B59B6;color:white;border-radius:6px;");
+        btnPrediction->setStyleSheet(
+            "background:#9B59B6;"
+            "color:white;"
+            "border-radius:6px;"
+            );
+
         connect(btnPrediction, &QPushButton::clicked, [this, b]() {
             ouvrirPredictionPourBateau(b.id, b.nom);
         });
 
         QPushButton *btnModifier = new QPushButton("✏️");
         btnModifier->setFixedSize(28, 28);
+
         connect(btnModifier, &QPushButton::clicked, [this, b]() {
             currentBateauId = b.id;
-            if (m_lineEditNom)         m_lineEditNom->setText(b.nom);
-            if (m_comboType)           m_comboType->setCurrentText(b.type);
-            if (m_lineEditCapacite)    m_lineEditCapacite->setText(QString::number(b.capacite, 'f', 1));
-            if (m_lineEditPoids)       m_lineEditPoids->setText(QString::number(b.poids, 'f', 1));
-            if (m_dateEditAcquisition) m_dateEditAcquisition->setDate(b.dateAcquisition);
-            if (m_comboStatut)         m_comboStatut->setCurrentText(b.statut);
-            if (m_spinTemperature)     m_spinTemperature->setValue(b.temperatureMoteur);
-            if (m_spinPression)        m_spinPression->setValue(b.pressionHuile);
+
+            if (m_lineEditNom)
+                m_lineEditNom->setText(b.nom);
+
+            if (m_comboType)
+                m_comboType->setCurrentText(b.type);
+
+            if (m_lineEditCapacite)
+                m_lineEditCapacite->setText(QString::number(b.capacite, 'f', 1));
+
+            if (m_lineEditPoids)
+                m_lineEditPoids->setText(QString::number(b.poids, 'f', 1));
+
+            if (m_dateEditAcquisition)
+                m_dateEditAcquisition->setDate(b.dateAcquisition);
+
+            if (m_comboStatut)
+                m_comboStatut->setCurrentText(b.statut);
+
+            if (m_spinTemperature)
+                m_spinTemperature->setValue(b.temperatureMoteur);
+
+            if (m_spinPression)
+                m_spinPression->setValue(b.pressionHuile);
+
             switchToEditMode();
         });
 
         QPushButton *btnSupprimer = new QPushButton("🗑️");
         btnSupprimer->setFixedSize(28, 28);
+
         connect(btnSupprimer, &QPushButton::clicked, [this, b]() {
-            if (QMessageBox::question(m_page, "Confirmation",
-                                      QString("Supprimer définitivement \"%1\" ?").arg(b.nom),
-                                      QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes)
-            {
+            QMessageBox::StandardButton reply = QMessageBox::question(
+                m_page,
+                "Confirmation",
+                QString("Supprimer définitivement le bateau \"%1\" ?").arg(b.nom),
+                QMessageBox::Yes | QMessageBox::No
+                );
+
+            if (reply == QMessageBox::Yes) {
                 QSqlQuery q;
                 q.prepare("DELETE FROM bateaux WHERE id = :id");
                 q.bindValue(":id", b.id);
+
                 if (!q.exec()) {
-                    QMessageBox::critical(m_page, "Erreur",
-                                          "Erreur lors de la suppression :\n" + q.lastError().text());
+                    QMessageBox::critical(
+                        m_page,
+                        "Erreur",
+                        "Erreur lors de la suppression :\n" + q.lastError().text()
+                        );
                     return;
                 }
+
                 loadToTable();
                 switchToAddMode();
                 verifierChecklistIncomplete();
@@ -541,95 +609,113 @@ void bateaux::loadToTable()
     }
 
     updateStats();
-}
-
-Bateau bateaux::trouverBateauParId(int bateauId) const
+}Bateau bateaux::trouverBateauParId(int bateauId) const
 {
     for (const Bateau &b : bateauxList) {
         if (b.id == bateauId)
             return b;
     }
-    return Bateau{};
-}
 
-// ═══════════════════════════════════════════════════════════════════════
+    return Bateau{};
+}// ═══════════════════════════════════════════════════════════════════════
 //  SHOW / HIDE INNER STACKED WIDGET
 // ═══════════════════════════════════════════════════════════════════════
-void bateaux::echangerGroupBoxEtStackedWidget(bool afficherStacked)
+void bateaux::echangerGroupBoxEtStackedWidget(bool afficherStackedWidget)
 {
-    if (afficherStacked) {
-        if (m_groupBoxAjout)        m_groupBoxAjout->hide();
-        if (m_groupBoxListe)        m_groupBoxListe->hide();
-        if (m_stackedWidgetMetiers) { m_stackedWidgetMetiers->show(); m_stackedWidgetMetiers->raise(); }
+    if (afficherStackedWidget) {
+        if (m_groupBoxAjout)
+            m_groupBoxAjout->hide();
+
+        if (m_groupBoxListe)
+            m_groupBoxListe->hide();
+
+        if (m_stackedWidgetMetiers) {
+            m_stackedWidgetMetiers->show();
+            m_stackedWidgetMetiers->raise();
+        }
     } else {
-        if (m_groupBoxAjout)        m_groupBoxAjout->show();
-        if (m_groupBoxListe)        m_groupBoxListe->show();
-        if (m_stackedWidgetMetiers) m_stackedWidgetMetiers->hide();
+        if (m_groupBoxAjout)
+            m_groupBoxAjout->show();
+
+        if (m_groupBoxListe)
+            m_groupBoxListe->show();
+
+        if (m_stackedWidgetMetiers)
+            m_stackedWidgetMetiers->hide();
     }
 }
-
 void bateaux::retourAuTableau()
 {
+    // Ne jamais vider / régénérer la checklist ici
     echangerGroupBoxEtStackedWidget(false);
+
+    // Juste mettre à jour la status bar
     verifierChecklistIncomplete();
 }
-
 // ═══════════════════════════════════════════════════════════════════════
-//  CHECKLIST  (JSON-based, with Python chatbot for AI generation)
+//  CHECKLIST
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::ouvrirChecklistPourBateau(int bateauId, const QString &bateauNom)
 {
-    QJsonObject root  = lireChecklistFichier(bateauId);
-    QJsonArray  items = root.value("items").toArray();
+    QJsonObject root = lireChecklistFichier(bateauId);
+    QJsonArray items = root.value("items").toArray();
 
-    // If the file already has items, reload it directly (preserve checked state).
+    // Si le fichier existe déjà et contient des items,
+    // on le recharge directement pour garder les cases cochées.
     if (!items.isEmpty()) {
         chargerChecklistDepuisFichier(bateauId, bateauNom);
         return;
     }
 
-    // Otherwise call Python to generate checklist via chatbot.
-    Bateau bateau   = trouverBateauParId(bateauId);
+    // Sinon seulement ici on appelle Python pour générer la checklist.
+    Bateau bateau = trouverBateauParId(bateauId);
+
     QString riskLevel = "FAIBLE";
 
     QJsonObject prediction = executerPredictionIA(bateau);
-    if (!prediction.contains("error") && prediction.contains("risk_level"))
+    if (!prediction.contains("error") && prediction.contains("risk_level")) {
         riskLevel = prediction.value("risk_level").toString();
+    }
 
     QJsonObject result = executerChecklistChatbot(bateau, riskLevel);
 
     if (result.contains("error")) {
         echangerGroupBoxEtStackedWidget(true);
-        if (m_stackedWidgetMetiers) m_stackedWidgetMetiers->setCurrentIndex(0);
+
+        if (m_stackedWidgetMetiers)
+            m_stackedWidgetMetiers->setCurrentIndex(0);
+
         if (m_labelChecklistTitre)
             m_labelChecklistTitre->setText("📋 CHECKLIST INTELLIGENTE : " + bateauNom);
+
         if (m_listWidgetChecklist) {
             m_listWidgetChecklist->clear();
             m_listWidgetChecklist->addItem("Erreur chatbot : " + result.value("error").toString());
         }
+
         return;
     }
 
     QJsonArray checklist = result.value("checklist").toArray();
     QJsonArray newItems;
+
     for (int i = 0; i < checklist.size(); ++i) {
         QJsonObject item;
-        item["text"]    = checklist[i].toString();
+        item["text"] = checklist[i].toString();
         item["checked"] = false;
         newItems.append(item);
     }
 
-    root["bateau_id"]  = bateauId;
+    root["bateau_id"] = bateauId;
     root["bateau_nom"] = bateauNom;
     root["risk_level"] = riskLevel;
-    root["items"]      = newItems;
+    root["items"] = newItems;
 
     sauvegarderChecklistFichier(bateauId, root);
-    chargerChecklistDepuisFichier(bateauId, bateauNom);
-}
 
-// ═══════════════════════════════════════════════════════════════════════
-//  PREDICTION  (AI-based via Python)
+    chargerChecklistDepuisFichier(bateauId, bateauNom);
+}// ═══════════════════════════════════════════════════════════════════════
+//  PREDICTION
 // ═══════════════════════════════════════════════════════════════════════
 int bateaux::calculerRisquePanne(const Bateau &b)
 {
@@ -673,12 +759,15 @@ int bateaux::calculerRisquePanne(const Bateau &b)
     return qMin(risque, 100);
 }
 
-void bateaux::ouvrirPredictionPourBateau(int bateauId, const QString &bateauNom)
+void bateaux::ouvrirPredictionPourBateau(int bateauId, const QString& bateauNom)
 {
     Bateau bateau = trouverBateauParId(bateauId);
 
     echangerGroupBoxEtStackedWidget(true);
-    if (m_stackedWidgetMetiers) m_stackedWidgetMetiers->setCurrentIndex(1);
+
+    if (m_stackedWidgetMetiers)
+        m_stackedWidgetMetiers->setCurrentIndex(1);
+
     if (m_labelPredictionTitre)
         m_labelPredictionTitre->setText("🔮 PRÉDICTION IA : " + bateauNom +
                                         " (ID: " + QString::number(bateauId) + ")");
@@ -686,82 +775,88 @@ void bateaux::ouvrirPredictionPourBateau(int bateauId, const QString &bateauNom)
     QJsonObject result = executerPredictionIA(bateau);
 
     if (result.contains("error")) {
-        if (m_textEditFacteurs)
+        if (m_textEditFacteurs) {
             m_textEditFacteurs->setHtml("<b>Erreur IA :</b><br>" +
                                         result.value("error").toString().toHtmlEscaped());
+        }
         if (m_progressBarRisque)
             m_progressBarRisque->setValue(0);
         return;
     }
 
-    int     prediction  = result.value("prediction").toInt();
-    double  probability = result.value("probability").toDouble();
-    QString riskLevel   = result.value("risk_level").toString();
-    int     risque      = qRound(probability * 100.0);
+    int prediction = result.value("prediction").toInt();
+    double probability = result.value("probability").toDouble();
+    QString riskLevel = result.value("risk_level").toString();
+    int risque = qRound(probability * 100.0);
 
-    QString couleur         = "green";
-    QString icone           = "🟢";
-    QString recommandation  = "Surveillance normale.";
+    QString couleur = "green";
+    QString icone = "🟢";
+    QString recommandation = "Surveillance normale.";
 
     if (riskLevel == "ELEVE") {
-        couleur        = "red";
-        icone          = "🔴";
+        couleur = "red";
+        icone = "🔴";
         recommandation = "Inspection immédiate recommandée. Vérifier moteur et huile.";
-    } else if (riskLevel == "MOYEN") {
-        couleur        = "darkorange";
-        icone          = "🟠";
+    }
+    else if (riskLevel == "MOYEN") {
+        couleur = "darkorange";
+        icone = "🟠";
         recommandation = "Planifier une maintenance préventive rapidement.";
     }
 
     QString derniereMaint = bateau.dateDerniereMaintenance.isValid()
-                            ? bateau.dateDerniereMaintenance.toString("dd/MM/yyyy")
-                            : "Non renseignée";
+                                ? bateau.dateDerniereMaintenance.toString("dd/MM/yyyy")
+                                : "Non renseignée";
 
     QString facteurs = QString(
-        "<html><body style='font-family:Arial; font-size:14px; color:#1F2D3D;'>"
-        "<h3>📋 ANALYSE IA</h3>"
-        "<p><b>Type :</b> %1</p>"
-        "<p><b>Capacité :</b> %2</p>"
-        "<p><b>Température moteur :</b> %3</p>"
-        "<p><b>Pression huile :</b> %4</p>"
-        "<p><b>Maintenances :</b> %5</p>"
-        "<p><b>Dernière maintenance :</b> %6</p>"
-        "<hr>"
-        "<p><b>%7 PRÉDICTION :</b> <span style='color:%8;'>%9</span></p>"
-        "<p><b>Probabilité :</b> %10%</p>"
-        "<p><b>Niveau :</b> %11</p>"
-        "<p><b>Recommandation :</b><br>%12</p>"
-        "</body></html>"
-    )
-    .arg(bateau.type)
-    .arg(QString::number(bateau.capacite))
-    .arg(QString::number(bateau.temperatureMoteur))
-    .arg(QString::number(bateau.pressionHuile))
-    .arg(QString::number(bateau.nbMaintenances))
-    .arg(derniereMaint)
-    .arg(icone).arg(couleur)
-    .arg(prediction == 1 ? "PANNE POSSIBLE" : "RAS")
-    .arg(QString::number(risque))
-    .arg(riskLevel)
-    .arg(recommandation);
+                           "<html><body style='font-family:Arial; font-size:14px; color:#1F2D3D;'>"
+                           "<h3>📋 ANALYSE IA</h3>"
+                           "<p><b>Type :</b> %1</p>"
+                           "<p><b>Capacité :</b> %2</p>"
+                           "<p><b>Température moteur :</b> %3</p>"
+                           "<p><b>Pression huile :</b> %4</p>"
+                           "<p><b>Maintenances :</b> %5</p>"
+                           "<p><b>Dernière maintenance :</b> %6</p>"
+                           "<hr>"
+                           "<p><b>%7 PRÉDICTION :</b> <span style='color:%8;'>%9</span></p>"
+                           "<p><b>Probabilité :</b> %10%</p>"
+                           "<p><b>Niveau :</b> %11</p>"
+                           "<p><b>Recommandation :</b><br>%12</p>"
+                           "</body></html>"
+                           )
+                           .arg(bateau.type)
+                           .arg(QString::number(bateau.capacite))
+                           .arg(QString::number(bateau.temperatureMoteur))
+                           .arg(QString::number(bateau.pressionHuile))
+                           .arg(QString::number(bateau.nbMaintenances))
+                           .arg(derniereMaint)
+                           .arg(icone)
+                           .arg(couleur)
+                           .arg(prediction == 1 ? "PANNE POSSIBLE" : "RAS")
+                           .arg(QString::number(risque))
+                           .arg(riskLevel)
+                           .arg(recommandation);
 
-    if (m_textEditFacteurs)  m_textEditFacteurs->setHtml(facteurs);
-    if (m_progressBarRisque) m_progressBarRisque->setValue(risque);
+    if (m_textEditFacteurs)
+        m_textEditFacteurs->setHtml(facteurs);
+
+    if (m_progressBarRisque)
+        m_progressBarRisque->setValue(risque);
+
     animerJaugeRisque(risque);
-
     if (m_graphicsViewPrediction) {
         QGraphicsScene *scene = new QGraphicsScene(m_page);
         m_graphicsViewPrediction->setScene(scene);
         m_graphicsViewPrediction->setRenderHint(QPainter::Antialiasing);
-        m_graphicsViewPrediction->setStyleSheet("background:transparent;");
+        m_graphicsViewPrediction->setStyleSheet("background: transparent;");
 
-        const int size  = 280;
-        int       angle = (risque * 360) / 100;
+        int size = 280;
+        int angle = (risque * 360) / 100;
 
-        QGraphicsEllipseItem *bg = new QGraphicsEllipseItem(0, 0, size, size);
-        bg->setBrush(QBrush(QColor(240, 240, 240)));
-        bg->setPen(QPen(Qt::gray, 2));
-        scene->addItem(bg);
+        QGraphicsEllipseItem *background = new QGraphicsEllipseItem(0, 0, size, size);
+        background->setBrush(QBrush(QColor(240, 240, 240)));
+        background->setPen(QPen(Qt::gray, 2));
+        scene->addItem(background);
 
         QGraphicsPathItem *arc = new QGraphicsPathItem();
         QPainterPath path;
@@ -771,17 +866,22 @@ void bateaux::ouvrirPredictionPourBateau(int bateauId, const QString &bateauNom)
 
         QPen pen;
         pen.setWidth(22);
-        if      (riskLevel == "ELEVE") pen.setColor(Qt::red);
-        else if (riskLevel == "MOYEN") pen.setColor(QColor(230, 126, 34));
-        else                           pen.setColor(QColor(46, 204, 113));
+
+        if (riskLevel == "ELEVE")
+            pen.setColor(Qt::red);
+        else if (riskLevel == "MOYEN")
+            pen.setColor(QColor(230, 126, 34));
+        else
+            pen.setColor(QColor(46, 204, 113));
+
         arc->setPen(pen);
         scene->addItem(arc);
 
-        QGraphicsTextItem *txt = new QGraphicsTextItem(QString("%1%").arg(risque));
-        txt->setFont(QFont("Arial", 28, QFont::Bold));
-        txt->setDefaultTextColor(pen.color());
-        txt->setPos(size / 2 - 40, size / 2 - 20);
-        scene->addItem(txt);
+        QGraphicsTextItem *text = new QGraphicsTextItem(QString("%1%").arg(risque));
+        text->setFont(QFont("Arial", 28, QFont::Bold));
+        text->setDefaultTextColor(pen.color());
+        text->setPos(size / 2 - 40, size / 2 - 20);
+        scene->addItem(text);
 
         QGraphicsTextItem *niveauText = new QGraphicsTextItem(riskLevel);
         niveauText->setFont(QFont("Arial", 12, QFont::Bold));
@@ -792,9 +892,7 @@ void bateaux::ouvrirPredictionPourBateau(int bateauId, const QString &bateauNom)
         scene->setSceneRect(0, 0, size, size);
         m_graphicsViewPrediction->fitInView(scene->sceneRect(), Qt::KeepAspectRatio);
     }
-}
-
-// ═══════════════════════════════════════════════════════════════════════
+}// ═══════════════════════════════════════════════════════════════════════
 //  SEARCH & SORT
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::onRechercheChanged(const QString &text)
@@ -816,8 +914,19 @@ void bateaux::onTriChanged(int index)
     switch (index) {
     case 0: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.nom < b.nom; }); break;
     case 1: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.nom > b.nom; }); break;
-    case 2: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.capacite < b.capacite; }); break;
-    case 3: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.capacite > b.capacite; }); break;
+    case 2:
+        std::sort(bateauxList.begin(), bateauxList.end(),
+                  [](const Bateau &a, const Bateau &b){
+                      return a.capacite < b.capacite;
+                  });
+        break;
+
+    case 3:
+        std::sort(bateauxList.begin(), bateauxList.end(),
+                  [](const Bateau &a, const Bateau &b){
+                      return a.capacite > b.capacite;
+                  });
+        break;
     case 4: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.dateAcquisition < b.dateAcquisition; }); break;
     case 5: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.dateAcquisition > b.dateAcquisition; }); break;
     case 6: std::sort(bateauxList.begin(), bateauxList.end(), [](const Bateau &a, const Bateau &b){ return a.statut < b.statut; }); break;
@@ -855,34 +964,43 @@ void bateaux::updateStats()
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::clearForm()
 {
-    if (m_lineEditNom)         m_lineEditNom->clear();
-    if (m_comboType)           m_comboType->setCurrentIndex(0);
-    if (m_lineEditCapacite)    m_lineEditCapacite->clear();
-    if (m_lineEditPoids)       m_lineEditPoids->clear();
-    if (m_spinTemperature)     m_spinTemperature->setValue(0.0);
-    if (m_spinPression)        m_spinPression->setValue(0.0);
-    if (m_dateEditAcquisition) m_dateEditAcquisition->setDate(QDate::currentDate());
-    if (m_comboStatut)         m_comboStatut->setCurrentIndex(0);
-}
+    if (m_lineEditNom) m_lineEditNom->clear();
+    if (m_comboType) m_comboType->setCurrentIndex(0);
+    if (m_lineEditCapacite) m_lineEditCapacite->clear();
 
+    // 🆕 Champs métiers
+    if (m_lineEditPoids) m_lineEditPoids->clear();
+    if (m_spinTemperature) m_spinTemperature->setValue(0.0);
+    if (m_spinPression) m_spinPression->setValue(0.0);
+
+    if (m_dateEditAcquisition)
+        m_dateEditAcquisition->setDate(QDate::currentDate());
+
+    if (m_comboStatut)
+        m_comboStatut->setCurrentIndex(0);
+}
 // ═══════════════════════════════════════════════════════════════════════
 //  STATUT CHANGE → maintenance prompt
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::onStatutChanged()
 {
-    if (!m_comboStatut) return;
+    if (!m_comboStatut)
+        return;
+
     QString s = m_comboStatut->currentText().toLower();
 
     if (s.contains("maintenance") && currentBateauId != -1) {
-        if (QMessageBox::question(m_page, "🔧 Enregistrement maintenance",
-                                  "Voulez-vous enregistrer cette maintenance ?",
-                                  QMessageBox::Yes | QMessageBox::No) == QMessageBox::Yes)
+        if (QMessageBox::question(
+                m_page,
+                "🔧 Enregistrement maintenance",
+                "Voulez-vous enregistrer cette maintenance ?",
+                QMessageBox::Yes | QMessageBox::No
+                ) == QMessageBox::Yes)
         {
             ajouterMaintenance(currentBateauId);
         }
     }
 }
-
 // ═══════════════════════════════════════════════════════════════════════
 //  EXPORT PDF
 // ═══════════════════════════════════════════════════════════════════════
@@ -907,7 +1025,7 @@ void bateaux::exporterVersPDF()
                 .arg("CAPACITE",10).arg("DATE",12).arg("STATUT",15);
     text += "--------------------------------------------------------------------------------\n";
 
-    int total=0, actifs=0, enMer=0, maint=0, inactifs=0;
+    int total=0,actifs=0,enMer=0,maint=0,inactifs=0;
     for (const Bateau &b : bateauxList) {
         ++total;
         if      (b.statut.contains("Actif"))       ++actifs;
@@ -939,7 +1057,8 @@ void bateaux::exporterVersPDF()
     printer.setPageMargins(QMarginsF(20,20,20,20));
     doc.print(&printer);
 
-    QMessageBox::information(m_page, "Succès", "Rapport exporté vers:\n" + fileName);
+    QMessageBox::information(m_page, "Succès",
+                             "Rapport exporté vers:\n" + fileName);
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -947,7 +1066,7 @@ void bateaux::exporterVersPDF()
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::onStatistiquesClicked()
 {
-    int total=0, actifs=0, enMer=0, maint=0, inactifs=0;
+    int total=0,actifs=0,enMer=0,maint=0,inactifs=0;
     for (const Bateau &b : bateauxList) {
         ++total;
         if      (b.statut.contains("Actif"))       ++actifs;
@@ -1049,7 +1168,8 @@ void bateaux::onStatistiquesClicked()
 void bateaux::onPredictionClicked()
 {
     if (currentBateauId == -1) {
-        QMessageBox::warning(m_page, "Aucun bateau", "Sélectionnez un bateau dans la liste.");
+        QMessageBox::warning(m_page, "Aucun bateau",
+                             "Sélectionnez un bateau dans la liste.");
         return;
     }
     QSqlQuery q;
@@ -1063,7 +1183,8 @@ void bateaux::onPredictionClicked()
 void bateaux::onChecklistClicked()
 {
     if (currentBateauId == -1) {
-        QMessageBox::warning(m_page, "Aucun bateau", "Sélectionnez un bateau dans la liste.");
+        QMessageBox::warning(m_page, "Aucun bateau",
+                             "Sélectionnez un bateau dans la liste.");
         return;
     }
     QSqlQuery q;
@@ -1071,43 +1192,11 @@ void bateaux::onChecklistClicked()
     q.bindValue(":id", currentBateauId);
     QString nom;
     if (q.exec() && q.next()) nom = q.value(0).toString();
-    ouvrirChecklistPourBateau(currentBateauId, nom);
-}
+ouvrirChecklistPourBateau(currentBateauId, nom);}
 
 // ═══════════════════════════════════════════════════════════════════════
-//  CHECKLIST INCOMPLETE CHECK
-// ═══════════════════════════════════════════════════════════════════════
-void bateaux::verifierChecklistIncomplete()
-{
-    int nbIncomplets = 0;
-
-    for (const Bateau &b : bateauxList) {
-        QJsonObject root  = lireChecklistFichier(b.id);
-        QJsonArray  items = root.value("items").toArray();
-
-        if (items.isEmpty()) {
-            nbIncomplets++;
-            continue;
-        }
-
-        bool incomplet = false;
-        for (int i = 0; i < items.size(); ++i) {
-            QJsonObject item = items[i].toObject();
-            if (!item.value("checked").toBool(false)) {
-                incomplet = true;
-                break;
-            }
-        }
-        if (incomplet) nbIncomplets++;
-    }
-
-    if (nbIncomplets > 0)
-        updateStatusBar(QString("⚠️ %1 bateau(x) avec checklist incomplète").arg(nbIncomplets), 0);
-    else
-        updateStatusBar("✅ Toutes les checklists sont complètes", 0);
-}
-
-// ═══════════════════════════════════════════════════════════════════════
+//  CHECKLIST INCOMPLETE CHECK  (called by employees when switching page)
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 //  DB HELPERS
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::initialiserChecklistParDefaut(int bateauId)
@@ -1135,53 +1224,61 @@ void bateaux::initialiserChecklistParDefaut(int bateauId)
 void bateaux::ajouterMaintenance(int bateauId)
 {
     QSqlQuery q;
+
     q.prepare(
         "UPDATE bateaux "
         "SET nb_maintenances = NVL(nb_maintenances, 0) + 1, "
         "date_derniere_maintenance = SYSDATE "
         "WHERE id = :id"
-    );
+        );
+
     q.bindValue(":id", bateauId);
 
     if (!q.exec()) {
-        QMessageBox::critical(m_page, "Erreur",
-                              "Erreur lors de l'ajout de maintenance :\n" + q.lastError().text());
+        QMessageBox::critical(
+            m_page,
+            "Erreur",
+            "Erreur lors de l'ajout de maintenance :\n" + q.lastError().text()
+            );
         return;
     }
 
-    QMessageBox::information(m_page, "Succès", "✅ Maintenance enregistrée!");
+    QMessageBox::information(
+        m_page,
+        "Succès",
+        "✅ Maintenance ajoutée avec succès."
+        );
+
     loadToTable();
     verifierChecklistIncomplete();
 }
-
 // ═══════════════════════════════════════════════════════════════════════
 //  GAUGE ANIMATION
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::animerJaugeRisque(int valeurCible)
 {
-    if (!m_progressBarRisque) return;
-    QPropertyAnimation *anim = new QPropertyAnimation(m_progressBarRisque, "value", this);
-    anim->setDuration(1000);
-    anim->setStartValue(0);
-    anim->setEndValue(valeurCible);
-    anim->setEasingCurve(QEasingCurve::OutBounce);
-    anim->start(QPropertyAnimation::DeleteWhenStopped);
-}
+    if (!m_progressBarRisque)
+        return;
 
-// ═══════════════════════════════════════════════════════════════════════
-//  ARDUINO WEIGHT MEASUREMENT
-// ═══════════════════════════════════════════════════════════════════════
-void bateaux::onMesurerPoidsClicked()
+    QPropertyAnimation *animation =
+        new QPropertyAnimation(m_progressBarRisque, "value", this);
+
+    animation->setDuration(1000);
+    animation->setStartValue(0);
+    animation->setEndValue(valeurCible);
+    animation->setEasingCurve(QEasingCurve::OutBounce);
+    animation->start(QPropertyAnimation::DeleteWhenStopped);
+}void bateaux::onMesurerPoidsClicked()
 {
     if (!m_lineEditPoids || !m_lineEditCapacite)
         return;
 
-    bool   capaciteOk = false;
-    double capacite   = m_lineEditCapacite->text().trimmed().toDouble(&capaciteOk);
+    bool capaciteOk = false;
+    double capacite = m_lineEditCapacite->text().trimmed().toDouble(&capaciteOk);
 
     if (!capaciteOk || capacite <= 0) {
         QMessageBox::warning(m_page, "Capacité requise",
-                             "Veuillez saisir une capacité valide avant de mesurer le poids.");
+                             "Veuillez saisir une capacité valide.");
         return;
     }
 
@@ -1227,7 +1324,7 @@ void bateaux::onMesurerPoidsClicked()
         policeImage->setStyleSheet("font-size:70px;");
     }
 
-    QPushButton *save   = new QPushButton("✅ Enregistrer");
+    QPushButton *save = new QPushButton("✅ Enregistrer");
     QPushButton *cancel = new QPushButton("❌ Annuler");
 
     QHBoxLayout *buttonsLayout = new QHBoxLayout();
@@ -1236,86 +1333,100 @@ void bateaux::onMesurerPoidsClicked()
     layout->addLayout(buttonsLayout);
 
     double currentWeight = 0.0;
-    bool   wasOver       = false;
+    bool wasOver = false;
 
     QTimer timer;
+
     connect(&timer, &QTimer::timeout, &dialog,
-            [this, &currentWeight, &wasOver, valueLabel, stateLabel, bar, policeImage, capacite]() {
+            [this,
+             &currentWeight,
+             &wasOver,
+             valueLabel,
+             stateLabel,
+             bar,
+             policeImage,
+             capacite]() {
 
-        QString line = m_arduino->readLine();
-        if (line.isEmpty()) return;
+                QString line = m_arduino->readLine();
+                if (line.isEmpty())
+                    return;
 
-        bool   ok  = false;
-        double val = line.toDouble(&ok);
-        if (!ok) return;
+                bool ok = false;
+                double val = line.toDouble(&ok);
+                if (!ok)
+                    return;
 
-        currentWeight = val;
-        valueLabel->setText(QString::number(val, 'f', 1) + " g");
+                currentWeight = val;
+                valueLabel->setText(QString::number(val, 'f', 1) + " g");
 
-        double percent = (val / capacite) * 100.0;
-        if (percent < 0)   percent = 0;
-        if (percent > 150) percent = 150;
-        bar->setValue(static_cast<int>(percent));
+                double percent = (val / capacite) * 100.0;
+                if (percent < 0)
+                    percent = 0;
+                if (percent > 150)
+                    percent = 150;
 
-        if (val > capacite) {
-            stateLabel->setText("🚨 Capacité maximale dépassée !");
-            stateLabel->setStyleSheet("font-size:14px;font-weight:bold;color:#E74C3C;");
-            valueLabel->setStyleSheet("font-size:30px;font-weight:bold;color:#E74C3C;");
+                bar->setValue(static_cast<int>(percent));
 
-            QPixmap angry(":/police_angry.png");
-            if (!angry.isNull()) {
-                policeImage->setPixmap(angry.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            } else {
-                policeImage->setText("👮‍♂️🚨");
-                policeImage->setStyleSheet("font-size:70px;");
-            }
+                if (val > capacite) {
+                    stateLabel->setText("🚨 Capacité maximale dépassée !");
+                    stateLabel->setStyleSheet("font-size:14px;font-weight:bold;color:#E74C3C;");
+                    valueLabel->setStyleSheet("font-size:30px;font-weight:bold;color:#E74C3C;");
 
-            if (!wasOver) {
-                QPropertyAnimation *shake = new QPropertyAnimation(policeImage, "pos");
-                QPoint p = policeImage->pos();
-                shake->setDuration(300);
-                shake->setKeyValueAt(0.00, p);
-                shake->setKeyValueAt(0.25, p + QPoint(-10, 0));
-                shake->setKeyValueAt(0.50, p + QPoint(10, 0));
-                shake->setKeyValueAt(0.75, p + QPoint(-10, 0));
-                shake->setKeyValueAt(1.00, p);
-                shake->start(QAbstractAnimation::DeleteWhenStopped);
-            }
+                    QPixmap angry(":/police_angry.png");
+                    if (!angry.isNull()) {
+                        policeImage->setPixmap(angry.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    } else {
+                        policeImage->setText("👮‍♂️🚨");
+                        policeImage->setStyleSheet("font-size:70px;");
+                    }
 
-            wasOver = true;
-            m_arduino->sendCommand("B\n");
-        } else {
-            stateLabel->setText("✅ Poids autorisé");
-            stateLabel->setStyleSheet("font-size:14px;font-weight:bold;color:#27AE60;");
-            valueLabel->setStyleSheet("font-size:30px;font-weight:bold;color:#27AE60;");
+                    if (!wasOver) {
+                        QPropertyAnimation *shake = new QPropertyAnimation(policeImage, "pos");
+                        QPoint p = policeImage->pos();
 
-            QPixmap okNormal(":/police_ok.png");
-            if (!okNormal.isNull()) {
-                policeImage->setPixmap(okNormal.scaled(150, 150, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            } else {
-                policeImage->setText("👮‍♂️");
-                policeImage->setStyleSheet("font-size:70px;");
-            }
+                        shake->setDuration(300);
+                        shake->setKeyValueAt(0.00, p);
+                        shake->setKeyValueAt(0.25, p + QPoint(-10, 0));
+                        shake->setKeyValueAt(0.50, p + QPoint(10, 0));
+                        shake->setKeyValueAt(0.75, p + QPoint(-10, 0));
+                        shake->setKeyValueAt(1.00, p);
+                        shake->start(QAbstractAnimation::DeleteWhenStopped);
+                    }
 
-            wasOver = false;
-            m_arduino->sendCommand("S\n");
-        }
-    });
+                    wasOver = true;
+                    m_arduino->sendCommand("B\n");
+                } else {
+                    stateLabel->setText("✅ Poids autorisé");
+                    stateLabel->setStyleSheet("font-size:14px;font-weight:bold;color:#27AE60;");
+                    valueLabel->setStyleSheet("font-size:30px;font-weight:bold;color:#27AE60;");
+
+                    QPixmap okNormal(":/police_ok.png");
+                    if (!okNormal.isNull()) {
+                        policeImage->setPixmap(okNormal.scaled(150, 150, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    } else {
+                        policeImage->setText("👮‍♂️");
+                        policeImage->setStyleSheet("font-size:70px;");
+                    }
+
+                    wasOver = false;
+                    m_arduino->sendCommand("S\n");
+                }
+            });
 
     connect(save, &QPushButton::clicked, &dialog,
             [this, &dialog, &currentWeight]() {
-        m_lineEditPoids->setText(QString::number(currentWeight, 'f', 1));
-        if (m_arduino && m_arduino->isConnected())
-            m_arduino->sendCommand("S\n");
-        dialog.accept();
-    });
+                m_lineEditPoids->setText(QString::number(currentWeight, 'f', 1));
+                if (m_arduino && m_arduino->isConnected())
+                    m_arduino->sendCommand("S\n");
+                dialog.accept();
+            });
 
     connect(cancel, &QPushButton::clicked, &dialog,
             [this, &dialog]() {
-        if (m_arduino && m_arduino->isConnected())
-            m_arduino->sendCommand("S\n");
-        dialog.reject();
-    });
+                if (m_arduino && m_arduino->isConnected())
+                    m_arduino->sendCommand("S\n");
+                dialog.reject();
+            });
 
     timer.start(150);
     dialog.exec();
@@ -1324,31 +1435,27 @@ void bateaux::onMesurerPoidsClicked()
     if (m_arduino && m_arduino->isConnected())
         m_arduino->sendCommand("S\n");
 }
-
-// ═══════════════════════════════════════════════════════════════════════
-//  AI PREDICTION (calls predict_from_qt.py)
-// ═══════════════════════════════════════════════════════════════════════
 QString bateaux::niveauRisqueDepuisProbabilite(double probability) const
 {
-    if (probability >= 0.75) return "ELEVE";
-    if (probability >= 0.45) return "MOYEN";
-    return "FAIBLE";
-}
+    if (probability >= 0.75)
+        return "ELEVE";
 
-QJsonObject bateaux::executerPredictionIA(const Bateau &b)
+    if (probability >= 0.45)
+        return "MOYEN";
+
+    return "FAIBLE";
+}QJsonObject bateaux::executerPredictionIA(const Bateau &b)
 {
-    // Script looked up relative to app directory, with fallback to current dir
-    QString scriptPath = QCoreApplication::applicationDirPath() + "/predict_from_qt.py";
-    if (!QFile::exists(scriptPath))
-        scriptPath = "predict_from_qt.py";
+    QString pythonExe = "python";
+    QString scriptPath = "C:/Users/Administrator/Desktop/boat_ai_project/predict_from_qt.py";
 
     double age = b.dateAcquisition.isValid()
-                 ? b.dateAcquisition.daysTo(QDate::currentDate()) / 365.0
-                 : 0.0;
+                     ? b.dateAcquisition.daysTo(QDate::currentDate()) / 365.0
+                     : 0.0;
 
     double joursMaint = b.dateDerniereMaintenance.isValid()
-                        ? b.dateDerniereMaintenance.daysTo(QDate::currentDate())
-                        : 999.0;
+                            ? b.dateDerniereMaintenance.daysTo(QDate::currentDate())
+                            : 999.0;
 
     QStringList args;
     args << scriptPath
@@ -1360,38 +1467,33 @@ QJsonObject bateaux::executerPredictionIA(const Bateau &b)
          << QString::number(joursMaint);
 
     QProcess process;
-    process.start("python3", args);
-    if (!process.waitForFinished(15000))
-        process.start("python", args);
+    process.start(pythonExe, args);
     process.waitForFinished(15000);
 
     QString stdOut = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
     QString stdErr = QString::fromUtf8(process.readAllStandardError()).trimmed();
 
-    if (!stdErr.isEmpty())
+    if (!stdErr.isEmpty()) {
         return QJsonObject{{"error", stdErr}};
+    }
 
     QJsonParseError parseError;
     QJsonDocument doc = QJsonDocument::fromJson(stdOut.toUtf8(), &parseError);
 
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         return QJsonObject{{"error", "Réponse Python invalide: " + stdOut}};
+    }
 
     return doc.object();
 }
-
-// ═══════════════════════════════════════════════════════════════════════
-//  CHECKLIST CHATBOT (calls boat_chatbot.py)
-// ═══════════════════════════════════════════════════════════════════════
 QJsonObject bateaux::executerChecklistChatbot(const Bateau &b, const QString &riskLevel)
 {
-    QString scriptPath = QCoreApplication::applicationDirPath() + "/boat_chatbot.py";
-    if (!QFile::exists(scriptPath))
-        scriptPath = "boat_chatbot.py";
+    QString pythonExe = "python";
+    QString scriptPath = "C:/Users/Administrator/Desktop/boat_ai_project/boat_chatbot.py";
 
     double joursMaint = b.dateDerniereMaintenance.isValid()
-                        ? b.dateDerniereMaintenance.daysTo(QDate::currentDate())
-                        : 999;
+                            ? b.dateDerniereMaintenance.daysTo(QDate::currentDate())
+                            : 999;
 
     QStringList args;
     args << scriptPath
@@ -1404,34 +1506,101 @@ QJsonObject bateaux::executerChecklistChatbot(const Bateau &b, const QString &ri
          << riskLevel;
 
     QProcess process;
-    process.start("python3", args);
-    if (!process.waitForFinished(15000))
-        process.start("python", args);
+    process.start(pythonExe, args);
     process.waitForFinished(15000);
 
     QString stdOut = QString::fromUtf8(process.readAllStandardOutput()).trimmed();
     QString stdErr = QString::fromUtf8(process.readAllStandardError()).trimmed();
 
-    if (!stdErr.isEmpty())
+    if (!stdErr.isEmpty()) {
         return QJsonObject{{"error", stdErr}};
+    }
 
     QJsonParseError parseError;
     QJsonDocument doc = QJsonDocument::fromJson(stdOut.toUtf8(), &parseError);
 
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject())
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         return QJsonObject{{"error", "Réponse chatbot invalide: " + stdOut}};
+    }
 
     return doc.object();
 }
+void bateaux::verifierChecklistIncomplete()
+{
+    int nbIncomplets = 0;
 
-// ═══════════════════════════════════════════════════════════════════════
-//  STATUS BAR
-// ═══════════════════════════════════════════════════════════════════════
-void bateaux::updateStatusBar(const QString &message, int timeout)
+    for (const Bateau &b : bateauxList) {
+        QJsonObject root = lireChecklistFichier(b.id);
+        QJsonArray items = root.value("items").toArray();
+
+        if (items.isEmpty()) {
+            nbIncomplets++;
+            continue;
+        }
+
+        bool incomplet = false;
+
+        for (int i = 0; i < items.size(); ++i) {
+            QJsonObject item = items[i].toObject();
+
+            if (!item.value("checked").toBool(false)) {
+                incomplet = true;
+                break;
+            }
+        }
+
+        if (incomplet)
+            nbIncomplets++;
+    }
+
+    if (nbIncomplets > 0) {
+        updateStatusBar(
+            QString("⚠️ %1 bateau(x) avec checklist incomplète").arg(nbIncomplets),
+            0
+            );
+    } else {
+        updateStatusBar("✅ Toutes les checklists sont complètes", 0);
+    }
+}void bateaux::sauvegarderEtatChecklist(int bateauId, int index, bool checked)
+{
+    QJsonObject root = lireChecklistFichier(bateauId);
+
+    if (root.isEmpty() || !root.contains("items")) {
+        qDebug() << "Checklist fichier vide ou invalide pour bateau" << bateauId;
+        return;
+    }
+
+    QJsonArray items = root.value("items").toArray();
+
+    if (index < 0 || index >= items.size()) {
+        qDebug() << "Index checklist invalide:" << index;
+        return;
+    }
+
+    QJsonObject item = items[index].toObject();
+    item["checked"] = checked;
+    items.replace(index, item);
+
+    root["items"] = items;
+
+    if (!sauvegarderChecklistFichier(bateauId, root)) {
+        qDebug() << "Erreur sauvegarde fichier checklist bateau" << bateauId;
+        return;
+    }
+
+    qDebug() << "Checklist sauvegardée bateau" << bateauId
+             << "index" << index
+             << "checked" << checked
+             << "fichier:" << fichierChecklistBateau(bateauId);
+
+    verifierChecklistIncomplete();
+}void bateaux::updateStatusBar(const QString &message, int timeout)
 {
     if (!m_statusBar)
         m_statusBar = m_page->window()->findChild<QStatusBar*>("statusbar");
-    if (!m_statusBar) return;
+
+    if (!m_statusBar)
+        return;
 
     m_statusBar->setStyleSheet(
         "QStatusBar {"
@@ -1441,31 +1610,32 @@ void bateaux::updateStatusBar(const QString &message, int timeout)
         "font-weight: 600;"
         "padding-left: 10px;"
         "}"
-    );
+        );
+
     m_statusBar->show();
     m_statusBar->showMessage(message, timeout);
-}
-
-// ═══════════════════════════════════════════════════════════════════════
-//  JSON CHECKLIST FILE HELPERS
-// ═══════════════════════════════════════════════════════════════════════
-QString bateaux::dossierChecklists() const
+}QString bateaux::dossierChecklists() const
 {
     QString dirPath = QCoreApplication::applicationDirPath() + "/checklists_bateaux";
+
     QDir dir(dirPath);
-    if (!dir.exists()) dir.mkpath(".");
+    if (!dir.exists())
+        dir.mkpath(".");
+
     return dirPath;
 }
-
 QString bateaux::fichierChecklistBateau(int bateauId) const
 {
     return dossierChecklists() + QString("/bateau_%1_checklist.json").arg(bateauId);
 }
-
 QJsonObject bateaux::lireChecklistFichier(int bateauId) const
 {
     QFile file(fichierChecklistBateau(bateauId));
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+
+    if (!file.exists())
+        return QJsonObject();
+
+    if (!file.open(QIODevice::ReadOnly))
         return QJsonObject();
 
     QByteArray data = file.readAll();
@@ -1473,57 +1643,48 @@ QJsonObject bateaux::lireChecklistFichier(int bateauId) const
 
     QJsonParseError error;
     QJsonDocument doc = QJsonDocument::fromJson(data, &error);
+
     if (error.error != QJsonParseError::NoError || !doc.isObject())
         return QJsonObject();
 
     return doc.object();
 }
-
 bool bateaux::sauvegarderChecklistFichier(int bateauId, const QJsonObject &root)
 {
     QFile file(fichierChecklistBateau(bateauId));
+
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         qDebug() << "Erreur ouverture fichier checklist:" << file.errorString();
         return false;
     }
-    file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+
+    QJsonDocument doc(root);
+    file.write(doc.toJson(QJsonDocument::Indented));
     file.close();
+
     return true;
 }
-
-void bateaux::sauvegarderEtatChecklist(int bateauId, int index, bool checked)
-{
-    QJsonObject root  = lireChecklistFichier(bateauId);
-    if (root.isEmpty() || !root.contains("items")) return;
-
-    QJsonArray items = root.value("items").toArray();
-    if (index < 0 || index >= items.size()) return;
-
-    QJsonObject item = items[index].toObject();
-    item["checked"]  = checked;
-    items.replace(index, item);
-    root["items"] = items;
-
-    sauvegarderChecklistFichier(bateauId, root);
-    verifierChecklistIncomplete();
-}
-
 void bateaux::chargerChecklistDepuisFichier(int bateauId, const QString &bateauNom)
 {
     echangerGroupBoxEtStackedWidget(true);
-    if (m_stackedWidgetMetiers) m_stackedWidgetMetiers->setCurrentIndex(0);
 
-    if (m_labelChecklistTitre)
+    if (m_stackedWidgetMetiers)
+        m_stackedWidgetMetiers->setCurrentIndex(0);
+
+    if (m_labelChecklistTitre) {
         m_labelChecklistTitre->setText(
             "📋 CHECKLIST INTELLIGENTE : " + bateauNom +
             " (ID: " + QString::number(bateauId) + ")"
-        );
+            );
+    }
 
-    if (!m_listWidgetChecklist) return;
+    if (!m_listWidgetChecklist)
+        return;
+
     m_listWidgetChecklist->clear();
 
-    QJsonObject root  = lireChecklistFichier(bateauId);
-    QJsonArray  items = root.value("items").toArray();
+    QJsonObject root = lireChecklistFichier(bateauId);
+    QJsonArray items = root.value("items").toArray();
 
     if (items.isEmpty()) {
         m_listWidgetChecklist->addItem("Aucune checklist trouvée.");
@@ -1531,13 +1692,15 @@ void bateaux::chargerChecklistDepuisFichier(int bateauId, const QString &bateauN
     }
 
     for (int i = 0; i < items.size(); ++i) {
-        QJsonObject obj     = items[i].toObject();
-        QString     texte   = obj.value("text").toString();
-        bool        checked = obj.value("checked").toBool(false);
+        QJsonObject obj = items[i].toObject();
 
-        QListWidgetItem *listItem   = new QListWidgetItem();
-        QWidget         *widgetItem = new QWidget();
-        QHBoxLayout     *layoutItem = new QHBoxLayout(widgetItem);
+        QString texte = obj.value("text").toString();
+        bool checked = obj.value("checked").toBool(false);
+
+        QListWidgetItem *listItem = new QListWidgetItem();
+
+        QWidget *widgetItem = new QWidget();
+        QHBoxLayout *layoutItem = new QHBoxLayout(widgetItem);
         layoutItem->setContentsMargins(10, 8, 10, 8);
         layoutItem->setSpacing(12);
 
@@ -1551,21 +1714,30 @@ void bateaux::chargerChecklistDepuisFichier(int bateauId, const QString &bateauN
         auto applyStyle = [labelText](bool isChecked) {
             if (isChecked) {
                 labelText->setStyleSheet(
-                    "font-size:16px;color:#1E8449;text-decoration:line-through;"
-                    "font-weight:600;background:transparent;");
+                    "font-size: 16px;"
+                    "color: #1E8449;"
+                    "text-decoration: line-through;"
+                    "font-weight: 600;"
+                    "background: transparent;"
+                    );
             } else {
                 labelText->setStyleSheet(
-                    "font-size:16px;color:#111111;font-weight:600;background:transparent;");
+                    "font-size: 16px;"
+                    "color: #111111;"
+                    "font-weight: 600;"
+                    "background: transparent;"
+                    );
             }
         };
 
         applyStyle(checked);
 
-        connect(checkBox, &QCheckBox::toggled, this,
-                [this, bateauId, i, applyStyle](bool c) {
-            applyStyle(c);
-            sauvegarderEtatChecklist(bateauId, i, c);
-        });
+        connect(checkBox, &QCheckBox::toggled,
+                this,
+                [this, bateauId, i, applyStyle](bool checked) {
+                    applyStyle(checked);
+                    sauvegarderEtatChecklist(bateauId, i, checked);
+                });
 
         layoutItem->addWidget(checkBox, 0, Qt::AlignTop);
         layoutItem->addWidget(labelText, 1);
@@ -1579,18 +1751,27 @@ void bateaux::chargerChecklistDepuisFichier(int bateauId, const QString &bateauN
 
     if (m_btnChecklistToutCocher) {
         disconnect(m_btnChecklistToutCocher, &QPushButton::clicked, nullptr, nullptr);
+
         connect(m_btnChecklistToutCocher, &QPushButton::clicked, [this]() {
             for (int i = 0; i < m_listWidgetChecklist->count(); ++i) {
-                QWidget   *w  = m_listWidgetChecklist->itemWidget(m_listWidgetChecklist->item(i));
-                QCheckBox *cb = w ? w->findChild<QCheckBox*>() : nullptr;
-                if (cb && !cb->isChecked()) cb->setChecked(true);
+                QListWidgetItem *item = m_listWidgetChecklist->item(i);
+                QWidget *widget = m_listWidgetChecklist->itemWidget(item);
+
+                if (!widget)
+                    continue;
+
+                QCheckBox *checkBox = widget->findChild<QCheckBox*>();
+
+                if (checkBox && !checkBox->isChecked())
+                    checkBox->setChecked(true);
             }
         });
     }
 
     if (m_btnChecklistRetour) {
         disconnect(m_btnChecklistRetour, &QPushButton::clicked, nullptr, nullptr);
-        connect(m_btnChecklistRetour, &QPushButton::clicked, this, &bateaux::retourAuTableau);
+        connect(m_btnChecklistRetour, &QPushButton::clicked,
+                this, &bateaux::retourAuTableau);
     }
 
     verifierChecklistIncomplete();

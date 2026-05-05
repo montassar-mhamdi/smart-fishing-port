@@ -628,11 +628,11 @@ void GPecheurs::onStatistiquesClicked()
 // ════════════════════════════════════════════════════════════════════════════
 void GPecheurs::onFaceAuthClicked()
 {
-    FaceAuthDialog *dlg = new FaceAuthDialog(m_page);
-    connect(dlg, &FaceAuthDialog::accessGranted,
-            this, &GPecheurs::onFaceGranted);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->exec();
+   // FaceAuthDialog *dlg = new FaceAuthDialog(m_page);
+    //connect(dlg, &FaceAuthDialog::accessGranted,
+           // this, &GPecheurs::onFaceGranted);
+    //dlg->setAttribute(Qt::WA_DeleteOnClose);
+    //dlg->exec();
 }
 
 void GPecheurs::onFaceGranted(int fishermanId)
@@ -650,9 +650,9 @@ void GPecheurs::onFaceGranted(int fishermanId)
 void GPecheurs::onFaceEnrollClicked()
 {
     if (m_currentEditingRow < 0 || !tableWidget_pecheurs) return;
-    int id = tableWidget_pecheurs->item(m_currentEditingRow, 0)->text().toInt();
-    FaceEnrollDialog dlg(id, m_page);
-    dlg.exec();
+    //int id = tableWidget_pecheurs->item(m_currentEditingRow, 0)->text().toInt();
+    //FaceEnrollDialog dlg(id, m_page);
+    //dlg.exec();
 }
 /////////////////////////////////////////////////////////////arduino
 void GPecheurs::onArduinoScenarioClicked()
@@ -884,8 +884,8 @@ void GPecheurs::onEnregistrerClicked()
                                          "Voulez-vous enregistrer le visage de ce pecheur maintenant ?",
                                          QMessageBox::Yes | QMessageBox::No);
         if (btn == QMessageBox::Yes && newId > 0) {
-            FaceEnrollDialog dlg(newId, m_page);
-            dlg.exec();
+            //FaceEnrollDialog dlg(newId, m_page);
+            //dlg.exec();
         }
     } else {
         QMessageBox::information(m_page, "Succes", "Modifications enregistrees !");

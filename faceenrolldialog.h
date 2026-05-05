@@ -8,7 +8,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QProcess>
-#include <opencv2/opencv.hpp>
+//#include <opencv2/opencv.hpp>
 
 class FaceEnrollDialog : public QDialog
 {
@@ -28,8 +28,10 @@ private:
     QLabel          *m_status;
     QPushButton     *m_captureBtn;
     QTimer          *m_previewTimer;
-    cv::VideoCapture m_cap;
-    cv::Mat          m_lastFrame;
+#ifdef USE_OPENCV
+    cv::VideoCapture  m_cap;
+    cv::Mat           m_lastFrame;
+#endif
     QProcess        *m_process;
     QString          m_capturePath;
     QString          m_scriptPath;

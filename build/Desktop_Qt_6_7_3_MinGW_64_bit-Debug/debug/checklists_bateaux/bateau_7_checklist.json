@@ -1,0 +1,11 @@
+{
+    "bateau_id": 7,
+    "bateau_nom": "esprit",
+    "items": [
+        {
+            "checked": true,
+            "text": "Planifier une maintenance préventive complète"
+        }
+    ],
+    "risk_level": "FAIBLE"
+}

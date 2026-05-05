@@ -1,5 +1,5 @@
 #include "connexion.h"
-
+#include <QSqlQuery>
 Connexion* Connexion::instance = nullptr;
 
 Connexion::Connexion() {}
@@ -20,8 +20,21 @@ Connexion* Connexion::getInstance()
 bool Connexion::connectDB()
 {
     db = QSqlDatabase::addDatabase("QODBC");
-    db.setDatabaseName("final_db");
-    db.setUserName("MONTASSAR_MHAMDI");
-    db.setPassword("esprit18");
-    return db.open();
+    db.setDatabaseName("base_ff");
+    db.setUserName("montaha3");
+    db.setPassword("montaha2005");
+
+    if (!db.open()) {
+        qDebug() << "Erreur connexion:" << db.lastError().text();
+        return false;
+    }
+
+    QSqlQuery q;
+    if (!q.exec("ALTER SESSION SET CURRENT_SCHEMA = MONTAHA3")) {
+        qDebug() << "Schema error:" << q.lastError().text();
+    }
+
+    qDebug() << "Connexion réussie user/schema MONTAHA3";
+
+    return true;
 }
