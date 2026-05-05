@@ -1,0 +1,15 @@
+{
+    "bateau_id": 8,
+    "bateau_nom": "esprit",
+    "items": [
+        {
+            "checked": false,
+            "text": "Planifier une maintenance préventive complète"
+        }
+    ],
+    "message": "Checklist recommandée pour esprit (priorité NORMALE)",
+    "reasons": [
+        "dernière maintenance ancienne"
+    ],
+    "risk_level": "FAIBLE"
+}

@@ -1,11 +1,19 @@
 {
     "bateau_id": 7,
-    "bateau_nom": "esprit",
+    "bateau_nom": "espoir",
     "items": [
         {
-            "checked": true,
+            "checked": false,
             "text": "Planifier une maintenance préventive complète"
         }
     ],
-    "risk_level": "FAIBLE"
+    "message": "Checklist recommandée pour espoir (priorité NORMALE)",
+    "nb_maintenances": 0,
+    "pression": 50,
+    "reasons": [
+        "dernière maintenance ancienne"
+    ],
+    "risk_level": "FAIBLE",
+    "statut": "? Actif",
+    "temperature": 50
 }

@@ -1,0 +1,28 @@
+{
+    "bateau_id": 9,
+    "bateau_nom": "esperance",
+    "items": [
+        {
+            "checked": false,
+            "text": "Planifier une maintenance préventive complète"
+        },
+        {
+            "checked": false,
+            "text": "Bloquer l'exploitation jusqu'à validation technique"
+        },
+        {
+            "checked": false,
+            "text": "Faire une inspection urgente avant utilisation"
+        }
+    ],
+    "message": "Checklist recommandée pour esperance (priorité CRITIQUE)",
+    "nb_maintenances": 0,
+    "pression": 90,
+    "reasons": [
+        "dernière maintenance ancienne",
+        "niveau de risque IA élevé"
+    ],
+    "risk_level": "ELEVE",
+    "statut": "? Actif",
+    "temperature": 90
+}

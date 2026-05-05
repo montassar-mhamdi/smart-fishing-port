@@ -52,6 +52,16 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QFile>
+#include <QCoreApplication>
+#include <QJsonParseError>
+#include <QCheckBox>
+#include <QListWidgetItem>
+#include <QSizePolicy>
+#include <QtMath>
+#include <QCheckBox>
+#include <QListWidgetItem>
+#include <QSizePolicy>
 // ═══════════════════════════════════════════════════════════════════════
 //  CONSTRUCTOR
 //  page  = ui->page_bateaux (owned by employees' UI)
@@ -519,7 +529,10 @@ void bateaux::loadToTable()
             );
 
         connect(btnChecklist, &QPushButton::clicked, [this, b]() {
-            ouvrirChecklistPourBateau(b.id, b.nom);
+            loadToTable(); // recharge les données fraîches depuis Oracle
+
+            Bateau fresh = trouverBateauParId(b.id);
+            ouvrirChecklistPourBateau(fresh.id, fresh.nom);
         });
 
         QPushButton *btnPrediction = new QPushButton("🔮");
@@ -531,7 +544,10 @@ void bateaux::loadToTable()
             );
 
         connect(btnPrediction, &QPushButton::clicked, [this, b]() {
-            ouvrirPredictionPourBateau(b.id, b.nom);
+            loadToTable();
+
+            Bateau fresh = trouverBateauParId(b.id);
+            ouvrirPredictionPourBateau(fresh.id, fresh.nom);
         });
 
         QPushButton *btnModifier = new QPushButton("✏️");
@@ -657,17 +673,6 @@ void bateaux::retourAuTableau()
 // ═══════════════════════════════════════════════════════════════════════
 void bateaux::ouvrirChecklistPourBateau(int bateauId, const QString &bateauNom)
 {
-    QJsonObject root = lireChecklistFichier(bateauId);
-    QJsonArray items = root.value("items").toArray();
-
-    // Si le fichier existe déjà et contient des items,
-    // on le recharge directement pour garder les cases cochées.
-    if (!items.isEmpty()) {
-        chargerChecklistDepuisFichier(bateauId, bateauNom);
-        return;
-    }
-
-    // Sinon seulement ici on appelle Python pour générer la checklist.
     Bateau bateau = trouverBateauParId(bateauId);
 
     QString riskLevel = "FAIBLE";
@@ -677,43 +682,173 @@ void bateaux::ouvrirChecklistPourBateau(int bateauId, const QString &bateauNom)
         riskLevel = prediction.value("risk_level").toString();
     }
 
-    QJsonObject result = executerChecklistChatbot(bateau, riskLevel);
+    QJsonObject rootOld = lireChecklistFichier(bateauId);
+    QJsonArray oldItems = rootOld.value("items").toArray();
 
-    if (result.contains("error")) {
-        echangerGroupBoxEtStackedWidget(true);
+    QString oldRisk = rootOld.value("risk_level").toString();
+    double oldTemp = rootOld.value("temperature").toDouble();
+    double oldPression = rootOld.value("pression").toDouble();
+    int oldNbMaint = rootOld.value("nb_maintenances").toInt();
+    QString oldStatut = rootOld.value("statut").toString();
 
-        if (m_stackedWidgetMetiers)
-            m_stackedWidgetMetiers->setCurrentIndex(0);
+    bool memeDonnees =
+        !oldItems.isEmpty() &&
+        oldRisk == riskLevel &&
+        qAbs(oldTemp - bateau.temperatureMoteur) < 0.01 &&
+        qAbs(oldPression - bateau.pressionHuile) < 0.01 &&
+        oldNbMaint == bateau.nbMaintenances &&
+        oldStatut == bateau.statut;
 
-        if (m_labelChecklistTitre)
-            m_labelChecklistTitre->setText("📋 CHECKLIST INTELLIGENTE : " + bateauNom);
-
-        if (m_listWidgetChecklist) {
-            m_listWidgetChecklist->clear();
-            m_listWidgetChecklist->addItem("Erreur chatbot : " + result.value("error").toString());
-        }
-
+    if (memeDonnees) {
+        chargerChecklistDepuisFichier(bateauId, bateauNom);
         return;
     }
 
-    QJsonArray checklist = result.value("checklist").toArray();
-    QJsonArray newItems;
+    QJsonObject result = executerChecklistChatbot(bateau, riskLevel);
 
-    for (int i = 0; i < checklist.size(); ++i) {
-        QJsonObject item;
-        item["text"] = checklist[i].toString();
-        item["checked"] = false;
-        newItems.append(item);
+    echangerGroupBoxEtStackedWidget(true);
+
+    if (m_stackedWidgetMetiers)
+        m_stackedWidgetMetiers->setCurrentIndex(0);
+
+    if (m_labelChecklistTitre) {
+        m_labelChecklistTitre->setText(
+            "📋 CHECKLIST INTELLIGENTE : " + bateauNom +
+            " (ID: " + QString::number(bateauId) + ")"
+            );
     }
+
+    if (!m_listWidgetChecklist)
+        return;
+
+    m_listWidgetChecklist->clear();
+
+    if (result.contains("error")) {
+        m_listWidgetChecklist->addItem("Erreur chatbot : " + result.value("error").toString());
+        return;
+    }
+
+    QString message = result.value("message").toString();
+    QJsonArray reasons = result.value("reasons").toArray();
+    QJsonArray checklist = result.value("checklist").toArray();
+
+    if (!message.isEmpty()) {
+        QListWidgetItem *introItem = new QListWidgetItem("🤖 " + message);
+        introItem->setFlags(introItem->flags() & ~Qt::ItemIsSelectable);
+        m_listWidgetChecklist->addItem(introItem);
+    }
+
+    if (!reasons.isEmpty()) {
+        QString raisonsTexte = "📌 Motifs : ";
+        for (int i = 0; i < reasons.size(); ++i) {
+            raisonsTexte += reasons[i].toString();
+            if (i < reasons.size() - 1)
+                raisonsTexte += ", ";
+        }
+
+        QListWidgetItem *reasonsItem = new QListWidgetItem(raisonsTexte);
+        reasonsItem->setFlags(reasonsItem->flags() & ~Qt::ItemIsSelectable);
+        m_listWidgetChecklist->addItem(reasonsItem);
+    }
+
+    QJsonObject root;
+    QJsonArray newItems;
 
     root["bateau_id"] = bateauId;
     root["bateau_nom"] = bateauNom;
     root["risk_level"] = riskLevel;
-    root["items"] = newItems;
+    root["temperature"] = bateau.temperatureMoteur;
+    root["pression"] = bateau.pressionHuile;
+    root["nb_maintenances"] = bateau.nbMaintenances;
+    root["statut"] = bateau.statut;
+    root["message"] = message;
+    root["reasons"] = reasons;
 
+    for (int i = 0; i < checklist.size(); ++i) {
+        QString texte = checklist[i].toString();
+
+        QJsonObject itemJson;
+        itemJson["text"] = texte;
+        itemJson["checked"] = false;
+        newItems.append(itemJson);
+
+        QListWidgetItem *listItem = new QListWidgetItem();
+
+        QWidget *widgetItem = new QWidget();
+        QHBoxLayout *layoutItem = new QHBoxLayout(widgetItem);
+        layoutItem->setContentsMargins(10, 8, 10, 8);
+        layoutItem->setSpacing(12);
+
+        QCheckBox *checkBox = new QCheckBox();
+
+        QLabel *labelText = new QLabel(texte);
+        labelText->setWordWrap(true);
+        labelText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        labelText->setStyleSheet(
+            "font-size: 16px;"
+            "color: #111111;"
+            "font-weight: 600;"
+            "background: transparent;"
+            );
+
+        connect(checkBox, &QCheckBox::toggled, this, [labelText](bool checked) {
+            if (checked) {
+                labelText->setStyleSheet(
+                    "font-size: 16px;"
+                    "color: #1E8449;"
+                    "text-decoration: line-through;"
+                    "font-weight: 600;"
+                    "background: transparent;"
+                    );
+            } else {
+                labelText->setStyleSheet(
+                    "font-size: 16px;"
+                    "color: #111111;"
+                    "font-weight: 600;"
+                    "background: transparent;"
+                    );
+            }
+        });
+
+        layoutItem->addWidget(checkBox, 0, Qt::AlignTop);
+        layoutItem->addWidget(labelText, 1);
+
+        widgetItem->setMinimumHeight(44);
+        listItem->setSizeHint(widgetItem->sizeHint());
+
+        m_listWidgetChecklist->addItem(listItem);
+        m_listWidgetChecklist->setItemWidget(listItem, widgetItem);
+    }
+
+    root["items"] = newItems;
     sauvegarderChecklistFichier(bateauId, root);
 
-    chargerChecklistDepuisFichier(bateauId, bateauNom);
+    if (m_btnChecklistToutCocher) {
+        disconnect(m_btnChecklistToutCocher, &QPushButton::clicked, nullptr, nullptr);
+
+        connect(m_btnChecklistToutCocher, &QPushButton::clicked, [this]() {
+            for (int i = 0; i < m_listWidgetChecklist->count(); ++i) {
+                QListWidgetItem *item = m_listWidgetChecklist->item(i);
+                QWidget *widget = m_listWidgetChecklist->itemWidget(item);
+
+                if (!widget)
+                    continue;
+
+                QCheckBox *checkBox = widget->findChild<QCheckBox*>();
+
+                if (checkBox && !checkBox->isChecked())
+                    checkBox->setChecked(true);
+            }
+        });
+    }
+
+    if (m_btnChecklistRetour) {
+        disconnect(m_btnChecklistRetour, &QPushButton::clicked, nullptr, nullptr);
+        connect(m_btnChecklistRetour, &QPushButton::clicked,
+                this, &bateaux::retourAuTableau);
+    }
+
+    verifierChecklistIncomplete();
 }// ═══════════════════════════════════════════════════════════════════════
 //  PREDICTION
 // ═══════════════════════════════════════════════════════════════════════
@@ -1192,7 +1327,7 @@ void bateaux::onChecklistClicked()
     q.bindValue(":id", currentBateauId);
     QString nom;
     if (q.exec() && q.next()) nom = q.value(0).toString();
-ouvrirChecklistPourBateau(currentBateauId, nom);}
+    ouvrirChecklistPourBateau(currentBateauId, nom);}
 
 // ═══════════════════════════════════════════════════════════════════════
 //  CHECKLIST INCOMPLETE CHECK  (called by employees when switching page)
@@ -1444,7 +1579,9 @@ QString bateaux::niveauRisqueDepuisProbabilite(double probability) const
         return "MOYEN";
 
     return "FAIBLE";
-}QJsonObject bateaux::executerPredictionIA(const Bateau &b)
+}
+
+QJsonObject bateaux::executerPredictionIA(const Bateau &b)
 {
     QString pythonExe = "python";
     QString scriptPath = "C:/Users/Administrator/Desktop/boat_ai_project/predict_from_qt.py";
@@ -1486,6 +1623,7 @@ QString bateaux::niveauRisqueDepuisProbabilite(double probability) const
 
     return doc.object();
 }
+
 QJsonObject bateaux::executerChecklistChatbot(const Bateau &b, const QString &riskLevel)
 {
     QString pythonExe = "python";
@@ -1493,7 +1631,7 @@ QJsonObject bateaux::executerChecklistChatbot(const Bateau &b, const QString &ri
 
     double joursMaint = b.dateDerniereMaintenance.isValid()
                             ? b.dateDerniereMaintenance.daysTo(QDate::currentDate())
-                            : 999;
+                            : 999.0;
 
     QStringList args;
     args << scriptPath
@@ -1525,6 +1663,7 @@ QJsonObject bateaux::executerChecklistChatbot(const Bateau &b, const QString &ri
 
     return doc.object();
 }
+
 void bateaux::verifierChecklistIncomplete()
 {
     int nbIncomplets = 0;
@@ -1561,7 +1700,9 @@ void bateaux::verifierChecklistIncomplete()
     } else {
         updateStatusBar("✅ Toutes les checklists sont complètes", 0);
     }
-}void bateaux::sauvegarderEtatChecklist(int bateauId, int index, bool checked)
+}
+
+void bateaux::sauvegarderEtatChecklist(int bateauId, int index, bool checked)
 {
     QJsonObject root = lireChecklistFichier(bateauId);
 
@@ -1588,13 +1729,10 @@ void bateaux::verifierChecklistIncomplete()
         return;
     }
 
-    qDebug() << "Checklist sauvegardée bateau" << bateauId
-             << "index" << index
-             << "checked" << checked
-             << "fichier:" << fichierChecklistBateau(bateauId);
-
     verifierChecklistIncomplete();
-}void bateaux::updateStatusBar(const QString &message, int timeout)
+}
+
+void bateaux::updateStatusBar(const QString &message, int timeout)
 {
     if (!m_statusBar)
         m_statusBar = m_page->window()->findChild<QStatusBar*>("statusbar");
@@ -1614,7 +1752,9 @@ void bateaux::verifierChecklistIncomplete()
 
     m_statusBar->show();
     m_statusBar->showMessage(message, timeout);
-}QString bateaux::dossierChecklists() const
+}
+
+QString bateaux::dossierChecklists() const
 {
     QString dirPath = QCoreApplication::applicationDirPath() + "/checklists_bateaux";
 
@@ -1624,10 +1764,12 @@ void bateaux::verifierChecklistIncomplete()
 
     return dirPath;
 }
+
 QString bateaux::fichierChecklistBateau(int bateauId) const
 {
     return dossierChecklists() + QString("/bateau_%1_checklist.json").arg(bateauId);
 }
+
 QJsonObject bateaux::lireChecklistFichier(int bateauId) const
 {
     QFile file(fichierChecklistBateau(bateauId));
@@ -1649,6 +1791,7 @@ QJsonObject bateaux::lireChecklistFichier(int bateauId) const
 
     return doc.object();
 }
+
 bool bateaux::sauvegarderChecklistFichier(int bateauId, const QJsonObject &root)
 {
     QFile file(fichierChecklistBateau(bateauId));
@@ -1664,6 +1807,7 @@ bool bateaux::sauvegarderChecklistFichier(int bateauId, const QJsonObject &root)
 
     return true;
 }
+
 void bateaux::chargerChecklistDepuisFichier(int bateauId, const QString &bateauNom)
 {
     echangerGroupBoxEtStackedWidget(true);
