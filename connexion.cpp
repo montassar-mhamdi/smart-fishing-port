@@ -21,8 +21,8 @@ bool Connexion::connectDB()
 {
     db = QSqlDatabase::addDatabase("QODBC");
     db.setDatabaseName("base_ff");
-    db.setUserName("montaha3");
-    db.setPassword("montaha2005");
+    db.setUserName("YOUR_DB_USER");
+    db.setPassword("YOUR_DB_PASSWORD");
 
     if (!db.open()) {
         qDebug() << "Erreur connexion:" << db.lastError().text();

@@ -1,0 +1,12 @@
+build/
+*.o
+*.pro.user
+moc_*.cpp
+qrc_*.cpp
+*.qm
+.qtcreator/
+__pycache__/
+*.pyc
+*.pkl
+*.pro.user.*
+Makefile

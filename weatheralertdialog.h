@@ -38,7 +38,7 @@ private:
     int                     m_dangerLevel;
     QString                 m_alertText;
 
-    const QString GROQ_API_KEY = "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";
+    const QString GROQ_API_KEY = "YOUR_GROQ_API_KEY";
    const QString GROQ_MODEL = "llama-3.3-70b-versatile";
 
     void buildUI();

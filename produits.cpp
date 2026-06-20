@@ -51,7 +51,7 @@
 // CONFIGURATION API GROQ (prediction feature)
 // ============================================================================
 
-static const QString PRODUITS_API_KEY   = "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";
+static const QString PRODUITS_API_KEY   = "YOUR_GROQ_API_KEY";
 static const QString PRODUITS_API_URL   = "https://api.groq.com/openai/v1/chat/completions";
 static const QString PRODUITS_API_MODEL = "llama-3.3-70b-versatile";
 

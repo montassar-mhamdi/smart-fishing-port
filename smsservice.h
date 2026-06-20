@@ -15,7 +15,7 @@ public:
 
 private:
     QNetworkAccessManager *m_net;
-    const QString BOT_TOKEN = "8368020366:AAF1Ax7m8rAwspGZiKqcbImdGwmInudq3mw";
+    const QString BOT_TOKEN = "YOUR_TELEGRAM_BOT_TOKEN";
 };
 
 #endif
